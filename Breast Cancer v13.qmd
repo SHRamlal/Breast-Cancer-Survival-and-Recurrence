@@ -1,0 +1,900 @@
+---
+title: "Breast Cancer Survival and Recurrence"
+subtitle: "Shardha Ramlal"
+format: 
+  docx:
+    toc: true
+    number-sections: true
+    syntax-highlighting: github
+editor: 
+  markdown: 
+    wrap: 72
+---
+
+# Introduction
+
+Data Sources Data was downloaded from Kaggle:
+https://www.kaggle.com/datasets/gunesevitan/breast-cancer-metabric/data1
+https://www.cbioportal.org/ Collection Methodology Data is downloaded
+from https://www.cbioportal.org/study/summary?id=brca_metabric Open Data
+Commons Open Database License (ODbL), cleaned and uploaded to Kaggle for
+research purposes.2
+
+About the dataset: The dataset contained clinical profiles of 2,509
+breast cancer patients. The variables included:
+
+- Patient ID - Unique patient identifier
+
+- Age at Diagnosis - Age of the patients when they were first diagnosed
+  with breast cancer
+
+- Type of Breast Surgery- Type of the breast surgery patient had
+  underwent
+
+- Cancer Type Type of the cancer-
+
+- Cancer Type Detailed Histological subtype of the cancer
+
+- Cellularity - The proportion of cancer within the residual tumor bed
+
+- Chemotherapy - Patient took chemotherapy or not
+
+- Pam50 + Claudin-low subtypeCohort
+
+- ER status measured by IHC
+
+- Cohort
+
+- ER Status
+
+- Neoplasm Histologic Grade
+
+- HER2 status measured by SNP6
+
+- HER2 Status Tumor Other Histologic Subtype
+
+- Hormone Therapy Inferred Menopausal State
+
+- Integrative Cluster Primary Tumor Laterality
+
+- Lymph nodes examined positive
+
+- Mutation Count
+
+- Nottingham prognostic index Oncotree Code
+
+- Overall Survival (Months)
+
+- Overall Survival Status PR Status
+
+- Radio Therapy
+
+- Relapse Free Status (Months)
+
+- Relapse Free Status Sex 3-Gene classifier subtype
+
+- Tumor Size
+
+- Tumor Stage Patient's Vital Status
+
+Research Questions:
+
+1\. Overall survival status of patients with breast cancer
+
+2\. Overall relapse free status of patients with breast cancer
+
+3\. Associated subgroup analysis
+
+```{r setup, include=FALSE}
+
+pacman::p_load(
+  tidyverse,      
+  dplyr,
+  skimr, #data quality
+  lubridate, #dates
+  knitr, kableExtra,
+  gtsummary, flextable,
+  survminer, ggsurvfit, # survival analysis
+  report, broom, broom.helpers, 
+  survival #cox proportional hazards model
+)
+
+library(dlookr)
+
+data <- RKaggle::get_dataset("gunesevitan/breast-cancer-metabric")
+
+
+# head(data)
+# str(data)
+
+# convert character variables to factors
+data[sapply(data, is.character)] <- lapply(data[sapply(data, is.character)],  as.factor)
+
+# str(data)
+
+theme_tab <- function(x){
+  x <- border_remove(x)
+  std_border <- fp_border_default(width = 4, color = "black")
+  x  %>% colformat_double(digits = 2, big.mark = "") %>% 
+  colformat_int(big.mark = "") %>% 
+  theme_vanilla() %>%
+  bold(part = "header") %>% 
+  align(align = "center", part = "all") %>% 
+  fontsize(, size = 10, part = "all")  %>%      
+  padding(, padding = 2, part = "all") %>%    
+  autofit() %>%
+  flextable::font(, fontname = "Times New Roman", part = "all")
+
+}
+
+
+```
+
+# Exploratory Data Analysis - Numeric Variables
+
+```{r, echo=FALSE, warning=FALSE}
+
+skim_results <- skim(data)
+
+yank(skim_results, "numeric") %>%
+  flextable() %>% theme_tab() %>% 
+  set_caption(caption = "Summary of Numeric Variables")  
+                        
+```
+
+# Exploratory Data Analysis - Categorical Variables
+
+```{r, echo=FALSE, warning=FALSE}
+
+yank(skim_results, "factor") %>%
+  flextable() %>%  theme_tab() %>% 
+  set_caption(caption = "Summary of Categorical Variables") 
+
+
+```
+
+# Data Quality (Completeness)
+
+```{r, echo=FALSE, warning=FALSE, fig.height=8, fig.width=10}
+
+data %>% plot_na_pareto(col = "blue", only_na = TRUE, 
+                        base_family = "Times New Roman"  ) + theme(
+                        axis.title = element_text(size = 16),
+                        axis.text = element_text(size = 12)
+                      ) 
+
+```
+
+# Overall Survival Status
+
+## Summary by Overall Survival Status
+
+```{r, echo=FALSE, warning=FALSE}
+data %>% select(-`Patient ID`) %>% 
+  tbl_summary(by=`Overall Survival Status`, include=everything(),  
+    type = list(Chemotherapy ~ "categorical",
+                `Hormone Therapy` ~ "categorical",
+                `Radio Therapy` ~ "categorical"),
+    statistic = list(all_continuous() ~ "{mean} ({sd})" ,
+                     all_categorical() ~ "{n} ({p}%)") ,
+    digits = list(all_continuous() ~ 1,
+                  all_categorical() ~ c(0, 1)), 
+    missing = "ifany") %>% bold_labels()  %>% add_overall() %>% 
+  modify_spanning_header(all_stat_cols() ~ "**Overall Survival Status**") |>
+  gtsummary::as_flex_table() %>% theme_tab()
+
+
+```
+
+## Survival Analysis
+
+```{r, echo=FALSE, warning=FALSE, message=FALSE, fig.height=8, fig.width=8}
+
+data_v1 <- data %>% mutate(overall_survival_years=`Overall Survival (Months)`/12)
+
+levels(data_v1$`Overall Survival Status`)
+
+# make numeric 
+
+data_v1  <- data_v1 %>% mutate(overall_survival_status=case_when(
+  `Overall Survival Status`=="Living" ~ 0,
+  `Overall Survival Status`=="Deceased" ~ 1,
+is.na(`Relapse Free Status`) ~ NA_real_
+)
+)
+
+
+data_subset_overall <- data_v1 %>%  drop_na(overall_survival_status, overall_survival_years) %>%
+  mutate(
+    overall_survival_years = as.numeric(overall_survival_years),
+    overall_survival_status = as.numeric(as.character(overall_survival_status))) %>%
+  as.data.frame()
+
+
+
+fit <- survfit(Surv(overall_survival_years,overall_survival_status) ~ 1, data = data_subset_overall)
+
+print(fit) 
+
+# str(fit)
+
+
+```
+
+Of the 1981 patients, there were 1144 deaths. The median survival time
+is 13 years (95% CI= 12.3-14.0)
+
+```{r, echo=FALSE, warning=FALSE, message=FALSE, fig.height=8, fig.width=8}
+ggsurvplot(
+  fit, 
+  data = data_subset_overall,
+  surv.scale = "percent",
+  break.time.by = 5,   
+  xlab = "Time (years)",
+  ylab = "Overall Survival probability",
+  title = "Overall Breast Cancer Survival",
+  surv.median.line = "hv",
+  conf.int = TRUE,
+  risk.table = TRUE) 
+```
+
+## Probability of Overall Survival
+
+```{r, echo=FALSE, warning=FALSE}
+
+survfit(Surv(overall_survival_years,overall_survival_status) ~ 1, data = data_subset_overall) |> tbl_survfit(c(1, 5,10,15,20,25, 30)) %>% 
+   modify_spanning_header(all_stat_cols() ~ "**Survival Time (years)**") %>% gtsummary::as_flex_table() %>%
+  theme_tab()
+
+
+```
+
+The overall five year survival of patients was 78%.
+
+# Relapse-free Survival Analysis
+
+## Summary by Relapse-free Status
+
+```{r, echo=FALSE, warning=FALSE}
+data %>% select(-`Patient ID`) %>% 
+  tbl_summary(by=`Relapse Free Status`, include=everything(),  
+    type = list(Chemotherapy ~ "categorical",
+                `Hormone Therapy` ~ "categorical",
+                `Radio Therapy` ~ "categorical"),
+    statistic = list(all_continuous() ~ "{mean} ({sd})" ,
+                     all_categorical() ~ "{n} ({p}%)") ,
+    digits = list(all_continuous() ~ 1,
+                  all_categorical() ~ c(0, 1)), 
+    missing = "ifany") %>% bold_labels()  %>% add_overall() %>% 
+  modify_spanning_header(all_stat_cols() ~ "**Relapse-free Survival Status**") %>% 
+  gtsummary::as_flex_table() %>% theme_tab()
+
+```
+
+## Relapse-free survival probability
+
+```{r, echo=FALSE, warning=FALSE, message=FALSE, fig.height=8, fig.width=8}
+
+data_v2 <- data_v1 %>% mutate(relapse_free_years=`Relapse Free Status (Months)`/12)
+
+levels(data_v1$`Relapse Free Status`)
+
+# make numeric 
+
+data_v2  <- data_v2 %>% mutate(relapse_free_status=case_when(
+  `Relapse Free Status`=="Not Recurred" ~ 0,
+  `Relapse Free Status`=="Recurred" ~ 1,
+is.na(`Relapse Free Status`) ~ NA_real_
+)
+)
+
+
+data_subset_relapse <- data_v2 %>%  drop_na(relapse_free_status, relapse_free_years) %>%
+  mutate(
+    relapse_free_years = as.numeric(relapse_free_years),
+    relapse_free_status = as.numeric(as.character(relapse_free_status))) %>%
+  as.data.frame()
+
+
+
+fit_relapse <- survfit(Surv(relapse_free_years,relapse_free_status) ~ 1, data = data_subset_relapse)
+
+# summary(fit_relapse)
+
+# str(fit_relapse)
+
+print(fit_relapse)
+
+
+```
+
+Of the 2380 patients, there were 964 relapsed cases. The median relapse
+time is 18.5 years (95% CI= 16.4-24.2)
+
+```{r, echo=FALSE, warning=FALSE, message=FALSE, fig.height=8, fig.width=8}
+
+ggsurvplot(
+  fit_relapse, 
+  data = data_subset_relapse,
+  surv.scale = "percent",
+  break.time.by = 5,   
+  xlab = "Time (years)",
+  ylab = "Relapse-free survival probability",
+  title = "Overall Breast Cancer Relapse-Free Survival",
+  surv.median.line = "hv",
+  conf.int = TRUE,
+  risk.table = TRUE) 
+
+
+
+```
+
+# Probability of Overall Relapse-free Survival
+
+```{r, echo=FALSE, warning=FALSE}
+
+survfit(Surv(relapse_free_years,relapse_free_status) ~ 1, data = data_subset_relapse) |> tbl_survfit(c(1,5,10,15,20,25, 30)) %>% 
+   modify_spanning_header(all_stat_cols() ~ "**Relapse-free Time (years)**") %>% gtsummary::as_flex_table() %>%
+  theme_tab()
+
+```
+
+The overall relapse free survival probability is 74%.
+
+## Survival by ER Status
+
+```{r, echo=FALSE, warning=FALSE, message=FALSE, fig.height=8, fig.width=8}
+# data$`Relapse Free Status`
+data_subset_er <- data_v2 %>%  drop_na(overall_survival_status, overall_survival_years, `ER Status`) %>%
+  mutate(
+    overall_survival_status = as.numeric(overall_survival_status),
+    overall_survival_years = as.numeric(as.character(overall_survival_years)),
+    er_status = as.factor(`ER Status`)) %>%
+  as.data.frame()
+
+fit_er <- survfit(Surv(overall_survival_years,overall_survival_status) ~ er_status, data = data_subset_er)
+
+print(fit_er) 
+
+# head(Surv(data_subset_er$overall_survival_years,data_subset_er$overall_survival_status))
+
+```
+
+There were 474 patients whose had a negative ER status within the
+period. Of this, there were 262 deaths. The median survival time of
+patients were 10.9 years (95% CI 8.18-15.2).
+
+While there were 1507 persons who had a positive ER status during the
+period. Of this cohort, 882 died within the follow up period. There was
+a median survival time of 13.4 years (95% CI 12.55-14.2)
+
+```{r, echo=FALSE, warning=FALSE, message=FALSE, fig.height=8, fig.width=8}
+ggsurvplot(
+  fit_er,
+  data = data_subset_er,
+  xlab = "Time (years)",
+  ylab = "Survival probability",
+  title = "Overall Survival by ER Status",
+  conf.int = TRUE,
+  surv.median.line = "hv",
+  surv.scale = "percent",
+  break.time.by = 5,   
+  pval = TRUE,
+  pval.coord = c(20, 0.85)  , 
+  risk.table = TRUE,
+  legend.title = "Cohort",
+  legend.labs = c("ER Status=Negative", "ER Status=Positive"),
+  palette = "jco"
+)
+```
+
+# Difference in Survival by ER Status using Log Rank test
+
+```{r, echo=FALSE, warning=FALSE}
+log_rank_test_er <- survival::survdiff(
+ Surv(overall_survival_years,overall_survival_status) ~ er_status, data = data_subset_er)
+
+log_rank_test_er
+
+```
+
+Survival was estimated by the Kaplan-Meier method. The survival
+differences between patients who had a negative ER Status, vs patients
+who had a positvie ER Status was statistically significant (log-rank
+test χ²(1) = 4.4, p = 0.04).
+
+# Probability of Survival by ER Status
+
+```{r, echo=FALSE, warning=FALSE}
+
+survfit(Surv(overall_survival_years,overall_survival_status) ~ er_status, data = data_subset_er) |> tbl_survfit(c(1,5,10,15,20,25, 30)) %>%  gtsummary::as_flex_table() %>% theme_tab()
+
+```
+
+Five year survival was 63% for those who had a negative ER status, while
+for those who had a positive ER status had a survival of 83%
+
+## Cumulative Incidence
+
+The number of patients who died within the period, that is the event of
+interest.
+
+```{r, echo=FALSE, warning=FALSE, message=FALSE, fig.height=8, fig.width=8}
+ggsurvplot(
+  fit_er,
+  data = data_subset_er,
+  fun="event",
+  xlab = "Time (years)",
+  ylab = "Cumulative Event",
+  title = "Survival by ER Status",
+  conf.int = TRUE,
+  surv.scale = "percent",
+  break.time.by = 5,   
+  legend.title = "Cohort",
+  legend.labs = c("ER Status=Negative", "ER Status=Positive"),
+  palette = "jco"
+)
+```
+
+# Cox Proportional Hazards Model
+
+## Univariate Models
+
+Removing: since there are few terms -
+
+- Cancer Type
+
+- Cancer Type Detailed,
+
+- Oncotree Code
+
+- Cohort
+
+Other variables removed:
+
+- Relapse free status (Months), as this was recoded to years,
+
+- recoded relapse free status - the version kept was with labels for
+  interpretation
+
+- Patient's Vital Status - expanded from survival status , removed since
+  survival status was of interest
+
+```{r, echo=FALSE, warning=FALSE}
+# use updated dataset for the analysis
+data_v2$Cohort <- as.factor(data_v2$Cohort)
+data_v2$`Tumor Stage`<-as.factor(data_v2$`Tumor Stage`)
+data_v2$`Neoplasm Histologic Grade` <- as.factor(data_v2$`Neoplasm Histologic Grade`)
+data_v2$Cohort <- as.factor(data_v2$Cohort)
+
+
+univariate_cox_models <- data_v2 %>% select(-c(`Patient ID`,`Overall Survival Status`,
+                       `Overall Survival (Months)`,`Sex`,
+                       `Cancer Type`, `Cancer Type Detailed`, `Oncotree Code`,`Cohort`,
+                       `Patient's Vital Status`,relapse_free_status,
+                       `Relapse Free Status (Months)`)) %>% 
+  tbl_uvregression(
+          method = coxph,
+          y = Surv(overall_survival_years, overall_survival_status),
+          exponentiate = TRUE,
+          include = everything(),
+          pvalue_fun = label_style_pvalue(digits = 3)) %>% bold_p()  %>% bold_labels() 
+
+
+
+univariate_cox_models_overall <- data_v2 %>% select(-c(`Patient ID`,`Overall Survival Status`,
+                       `Overall Survival (Months)`,`Sex`,
+                       `Cancer Type`, `Cancer Type Detailed`, `Oncotree Code`,`Cohort`,
+                       `Patient's Vital Status`,relapse_free_status,
+                       `Relapse Free Status (Months)`)) %>%
+  tbl_uvregression(
+          method = coxph,
+          y = Surv(overall_survival_years, overall_survival_status),
+          exponentiate = TRUE,
+          include = everything(),
+          pvalue_fun = label_style_pvalue(digits = 3)
+        ) %>% add_global_p(type="II") %>% bold_p() %>% bold_labels() 
+
+
+show_header_names(univariate_cox_models_overall)
+
+#formatting to just keep global p value
+
+univariate_cox_models_overall_formatted <- univariate_cox_models_overall %>%
+  modify_column_hide(c(stat_n,estimate,conf.low)) %>%
+  modify_header(p.value ~ "**global p-value**")
+
+
+tbl_merge(list(univariate_cox_models, univariate_cox_models_overall_formatted),
+          tab_spanner = c("**Univariate Cox Proportional Hazards Models**",
+                          "**Univariate Cox Proportional Hazards Models**")) %>%
+  #modify_spanning_header(all_stat_cols() ~ "**Univariate Cox Proportional Hazards Model**") %>%
+  gtsummary::as_flex_table() %>% theme_tab()
+
+
+
+
+# ?tbl_merge
+
+```
+
+# Baseline Cox Proportional hazards model
+
+```{r, echo=FALSE, warning=FALSE}
+
+
+model.baseline <- coxph(Surv(overall_survival_years,overall_survival_status) ~ 1, data = data_subset_overall)
+
+
+model.baseline
+
+
+```
+
+# Model 1 - Cox Proportional hazards model adjusted for ER Status
+
+```{r, echo=FALSE, warning=FALSE}
+
+
+model.1 <- coxph(Surv(overall_survival_years,overall_survival_status) ~ er_status, data = data_subset_er)
+
+model.1 %>% tbl_regression(exponentiate = TRUE, 
+                           pvalue_fun = label_style_pvalue(digits = 3)) %>% bold_p() %>% 
+                            bold_labels() %>% 
+                modify_spanning_header(all_stat_cols() ~ "**Model 1 : Cox Proportional Hazards Model**") %>%  gtsummary::as_flex_table() %>% theme_tab()
+
+
+
+
+```
+
+## Model 1 - Proportional Hazards Assumption
+
+```{r, echo=FALSE, warning=FALSE}
+
+model.1.ph.test <- cox.zph(model.1)
+
+model.1.ph.test
+
+```
+
+## Model 1 - Scaled Schoenfeld residuals
+
+```{r, echo=FALSE, warning=FALSE}
+
+# plot(model.1.ph.test)
+
+ggcoxzph(model.1.ph.test)
+
+
+# ggforest(model.1 , data = data_subset_er)
+
+```
+
+There is evidence of violation of the proportional hazards for the ER
+Status covariate, looking at the p value for the Schoenfeld residuals.
+
+## Model 1 - Adjusted Survival Curves
+
+```{r, echo=FALSE, warning=FALSE, message=FALSE}
+
+ggsurvplot(
+  survfit(model.1,data = data_subset_er),
+  data = data_subset_er,
+  xlab = "Time (years)",
+  ylab = "Survival probability",
+  title = "Overall Survival adjusting for ER Status",
+  conf.int = TRUE,
+  surv.median.line = "hv",
+  surv.scale = "percent",
+  break.time.by = 5,   
+  risk.table = TRUE,  
+  palette = "jco"
+)
+
+```
+
+# Model 2 - Cox Proportional hazards model adjusting for ER Status and other covariates
+
+After removing variables, listed previously, from the univariate models
+case, the cox model was fit for the rest of the variables.
+
+However, there is still evidence of violation of the proportional
+hazards for some of the covariates, looking at the p value for the
+Schoenfeld residuals.
+
+```{r, echo=FALSE, warning=FALSE}
+
+# head(data_subset_er)
+
+data_subset_er$age_at_diagnosis_centred <- scale(data_subset_er$`Age at Diagnosis`, scale=FALSE)
+data_subset_er$mutation_count_centred <- scale(data_subset_er$`Mutation Count`, scale=FALSE)
+data_subset_er$relapse_free_years_centred <- scale(data_subset_er$relapse_free_years, scale=FALSE)
+data_subset_er$tumor_size_centred <- scale(data_subset_er$`Tumor Size`, scale=FALSE)
+
+data_subset_er$lymph_nodes_examined_positive_centred <- scale(data_subset_er$`Lymph nodes examined positive`, scale=FALSE)
+
+
+data_subset_er$nottingham_prognostic_index_centred <- scale(data_subset_er$`Nottingham prognostic index`, scale=FALSE)
+
+# names(data_subset_er)
+
+model.2 <- coxph(Surv(overall_survival_years,overall_survival_status) ~ er_status + 
+                   age_at_diagnosis_centred + mutation_count_centred + 
+                   lymph_nodes_examined_positive_centred +  nottingham_prognostic_index_centred + 
+                   relapse_free_years_centred +  `Relapse Free Status`+
+                   tumor_size_centred +  `Type of Breast Surgery` + `Cellularity` + 
+                   `Chemotherapy`+ `Pam50 + Claudin-low subtype` + 
+                   `ER status measured by IHC` + `Neoplasm Histologic Grade` + 
+                 `HER2 status measured by SNP6` + `Tumor Other Histologic Subtype`+
+                   `Hormone Therapy` + `Inferred Menopausal State` + `Integrative Cluster`+
+                   `Primary Tumor Laterality` + `PR Status` + `Radio Therapy` + 
+                   `3-Gene classifier subtype`, 
+                 data = data_subset_er)
+# model.2
+
+
+model.2 %>% tbl_regression(exponentiate = TRUE, 
+                           pvalue_fun = label_style_pvalue(digits = 3)) %>% bold_p() %>% 
+                            bold_labels() %>% 
+                modify_spanning_header(all_stat_cols() ~ "**Model 2 : Cox Proportional Hazards Model**") %>%  gtsummary::as_flex_table() %>% theme_tab()
+
+
+```
+
+## Model 2 - Proportional Hazards Assumption
+
+```{r, echo=FALSE, warning=FALSE}
+
+model.2.ph.test <- cox.zph(model.2)
+model.2.ph.test
+
+
+```
+
+## Model 2 - Scaled Schoenfeld residuals
+
+```{r, echo=FALSE, warning=FALSE}
+
+plot(model.2.ph.test)
+
+# par(mfrow=c(4,4))
+# ggcoxzph(model.2.ph.test, font.main=8)
+# par(mfrow=c(1,1))
+
+```
+
+There is evidence of violation of the proportional hazards for the ER
+Status covariate, looking at the p value for the Schoenfeld residuals.
+
+```{r, echo=FALSE, warning=FALSE}
+# Models 1 & 2 Results
+# show_header_names(model_2_cph_model)
+# 
+# 
+# model_1_cph_model<-model.1 %>% tbl_regression(exponentiate = TRUE, 
+#                            pvalue_fun = label_style_pvalue(digits = 3)) %>% bold_p() %>% 
+#                             bold_labels() 
+# 
+# model_2_cph_model <- model.2 %>% tbl_regression(exponentiate = TRUE, 
+#                            pvalue_fun = label_style_pvalue(digits = 3)) %>% bold_p() %>% 
+#                             bold_labels() 
+# 
+# tbl_merge(list(model_1_cph_model, model_2_cph_model),
+#           tab_spanner = c("**Model 1**","**Model 2**")) %>%
+#   modify_spanning_header(all_stat_cols() ~ "**Cox Proportional Hazards Models**") %>%
+#   gtsummary::as_flex_table() %>% theme_tab()
+
+
+```
+
+# Model 2 - Adjusted Survival Curves
+
+```{r, echo=FALSE, warning=FALSE, message=FALSE}
+
+ggsurvplot(
+  survfit(model.2,data = data_subset_er),
+  data = data_subset_er,
+  xlab = "Time (years)",
+  ylab = "Survival probability",
+  title = "Overall Survival adjusting for ER Status",
+  conf.int = TRUE,
+  surv.median.line = "hv",
+  surv.scale = "percent",
+  break.time.by = 5,   
+  risk.table = TRUE,  
+  palette = "jco"
+)
+
+```
+
+```{r, echo=FALSE, warning=FALSE, width=12, height=25}
+
+# ggforest(model.2 , data = data_subset_er, fontsize=0.5)
+# 
+# 
+# # ?ggforest
+# 
+# library(sjPlot)
+# 
+# plot_model(model.2, type="est",
+#            show.values = TRUE,
+#            show.p      = TRUE,
+#            p.threshold  = c(0.05),
+#            value.size  = 2.5,
+#            dot.size    = 1.5,
+#            line.size   = 0.4,
+#            colors      = "black",
+#            vline.color = "grey50",
+#            sort.est    = TRUE,
+#            log.scale   = FALSE,
+#            value.offset = 0.35,
+#            title       = "Forest Plot of Model 2") +
+#   labs(x = "Hazard Ratio", y = NULL) +
+#   theme_bw(base_size = 10, base_family = "Times New Roman") +
+#   theme(
+#     panel.grid.major.y = element_blank(),
+#     panel.grid.minor   = element_blank(),
+#     axis.text.y        = element_text(size = 7),
+#     plot.title         = element_text(size = 10)
+#   )
+# 
+# ?plot_model
+
+```
+
+## Relapse-Free Survival by ER Status
+
+```{r, echo=FALSE, warning=FALSE, message=FALSE, fig.height=8, fig.width=8}
+
+data_subset_er_relapse <- data_v2 %>%  drop_na(relapse_free_status, relapse_free_years,`ER Status`) %>%
+  mutate(
+    relapse_free_years = as.numeric(relapse_free_years),
+    relapse_free_status = as.numeric(as.character(relapse_free_status)),
+    ER_Status = as.factor(`ER Status`)) %>%
+  as.data.frame()
+
+
+fit_er_relapse <- survfit(Surv(relapse_free_years,relapse_free_status) ~ ER_Status, data =data_subset_er_relapse)
+
+ggsurvplot(
+  fit_er_relapse,
+  data = data_subset_er_relapse,
+  surv.scale = "percent",
+  break.time.by = 5,   
+  xlab = "Time (years)",
+  ylab = "Relapse-free survival probability",
+  title = "Relapse-Free Survival by ER Status",
+  conf.int = FALSE,
+  pval = TRUE,
+  risk.table = TRUE,
+  legend.title = "Cohort",
+  legend.labs = c("ER Status=Negative", "ER Status=Positive"),
+  palette = "Dark2"
+)
+```
+
+# Difference in Survival by ER Groups using Log Rank test
+
+```{r, echo=FALSE, warning=FALSE}
+
+survival::survdiff(
+  Surv(relapse_free_years,relapse_free_status) ~ ER_Status, data = data_subset_er_relapse )
+
+
+```
+
+# Probability of Relapse Free Survival
+
+```{r, echo=FALSE, warning=FALSE}
+
+survfit(Surv(relapse_free_years,relapse_free_status) ~ ER_Status, data = data_subset_er_relapse) |> tbl_survfit(c(5,10,15,20,25, 30)) %>%  gtsummary::as_flex_table() %>%
+  theme_tab()
+
+
+```
+
+```{r, echo=FALSE, warning=FALSE, message=FALSE}
+# Appendix - Kaplan-Meier Survival Summary
+# surv_df <-  tidy(fit) %>%
+#   select(time, n.risk, n.event, estimate, conf.low, conf.high) 
+# 
+# colnames(surv_df) <- c("Time (years)", "No. at Risk", "Events", "Survival Probability",
+#                        "Lower 95% CI","Upper 95% CI")
+
+# class(surv_df$`No. at Risk`)
+
+# summary(fit , times=c(seq(1,30,1))) 
+# 
+# flextable(surv_df) %>%
+#   theme_tab() %>%
+#   set_caption(caption = "Kaplan-Meier Survival Summary")  %>% 
+#   colformat_double(j = c("Survival Probability", "Lower 95% CI", "Upper 95% CI"), digits = 3) %>%
+#   colformat_double(j = c("No. at Risk", "Events"), digits=0)
+
+```
+
+# R package References
+
+```{r, echo=FALSE, warning=FALSE}
+report(sessionInfo())
+
+```
+
+# Reference:
+
+1.  Breast Cancer (METABRIC) \[Internet\]. \[cited 2026 Nov 16\].
+    Available from:
+    https://www.kaggle.com/datasets/gunesevitan/breast-cancer-metabric
+
+2.  cBioPortal for Cancer Genomics \[Internet\]. \[cited 2026 Nov 16\].
+    Available from:
+    https://www.cbioportal.org/study/summary?id=brca_metabric
+
+3.  Introduction to Survival Analysis in R \[Internet\]. \[cited 2026
+    Jul 12\]. Available from:
+    https://stats.oarc.ucla.edu/wp-content/uploads/2025/02/survival_r_full.html
+
+4.  GitHub - higgi13425/medicaldata: Data Package for Medical Datasets ·
+    GitHub \[Internet\]. \[cited 2026 Jul 12\]. Available from:
+    https://github.com/higgi13425/medicaldata/
+
+5.  Authors and Citation \[Internet\]. \[cited 2026 Jul 12\]. Available
+    from: https://higgi13425.github.io/medicaldata/authors.html#citation
+
+6.  RPubs - Survival Analysis in R: Kaplan-Meier Estimator & Log-Rank
+    Tests \[Internet\]. \[cited 2026 Jul 12\]. Available from:
+    https://rpubs.com/dinesh_km/survival-analysis-kaplan-meier-log-rank
+
+7.  Gohel D. Using the flextable R package \[Internet\]. \[cited 2026
+    Jul 15\]. Available from:
+    https://ardata-fr.github.io/flextable-book/
+
+8.  ArData. ArData — Data experts, solution architects and integrators
+    \[Internet\]. \[cited 2026 Jul 15\]. Creating a theme function \|
+    ArData. Available from:
+    https://www.ardata.fr/en/flextable-gallery/2020-12-01-creating-theme-function/
+
+9.  Zabor E. Survival analysis in R \[Internet\]. \[cited 2026 Nov 16\].
+    Available from:
+    https://www.emilyzabor.com/survival-analysis-in-r.html#part-1-introduction-to-survival-analysis
+
+10. Pipis G. Hack: How to Convert all Character Variables to Factors \|
+    R-bloggers \[Internet\]. 2020 Oct 6 \[cited 2026 Nov 16\]. Available
+    from:
+    https://www.r-bloggers.com/2020/10/hack-how-to-convert-all-character-variables-to-factors/
+
+11. Cancer Recurrence Model \[Internet\]. \[cited 2026 Nov 22\].
+    Available from:
+    https://kaggle.com/code/srisharunanand/cancer-recurrence-model
+
+12. 27 Survival analysis – The Epidemiologist R Handbook \[Internet\].
+    \[cited 2026 Jul 12\]. Available from:
+    https://www.epirhandbook.com/en/new_pages/survival_analysis.html
+
+13. Datanovia \[Internet\]. \[cited 2026 Nov 30\]. Survival Analysis in
+    R: KM, Log-Rank & Cox. Available from:
+    https://www.datanovia.com/learn/biostatistics/survival-analysis/
+
+14. Quarto \[Internet\]. \[cited 2026 Dec 27\]. Word Basics. Available
+    from: https://quarto.org/docs/output-formats/ms-word.html
+
+15. RPubs - Survival Analysis — A Basic Introduction \[Internet\].
+    \[cited 2026 Dec 27\]. Available from:
+    https://www.rpubs.com/muntasir_masum/epi553_survival
+
+16. Cox Proportional Hazards Model in R – Datanovia \[Internet\].
+    \[cited 2026 Dec 27\]. Available from:
+    https://www.datanovia.com/learn/biostatistics/survival-analysis/cox-proportional-hazards
+
+17. Datanovia \[Internet\]. 2026 \[cited 2026 Dec 27\]. Testing the
+    Proportional Hazards Assumption in R. Available from:
+    https://www.datanovia.com/learn/biostatistics/survival-analysis/testing-ph-assumptions
+
+18. Introduction to Survival Analysis in R \[Internet\]. \[cited 2026
+    Jul 12\]. Available from:
+    https://stats.oarc.ucla.edu/wp-content/uploads/2025/02/survival_r_full.html
+
+19. RPubs - The Cox Proportional Hazards Model and the Partial
+    Likelihood function \[Internet\]. \[cited 2026 Nov 26\]. Available
+    from: https://rpubs.com/FJRubio/CPHM
